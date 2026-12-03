@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0dist\PeripheralBattery-v0.3.2\BluetoothBatteryMonitor.App.exe" --settings
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\launch-tray.ps1" -Settings

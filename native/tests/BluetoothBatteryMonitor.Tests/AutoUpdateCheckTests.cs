@@ -1,5 +1,6 @@
 extern alias MonitorApp;
 using System;
+using System.IO;
 using Xunit;
 using AppSettings = MonitorApp::BluetoothBatteryMonitor.App.Models.AppSettings;
 using AutoUpdateCheckService = MonitorApp::BluetoothBatteryMonitor.App.Services.Update.AutoUpdateCheckService;
@@ -49,28 +50,43 @@ public class AutoUpdateCheckTests
     public async System.Threading.Tasks.Task OffDoesNotSendRequest()
     {
         var settings = new AppSettings { AutoUpdateCheckFrequency = "off" };
-        var result = await AutoUpdateCheckService.CheckIfDueAsync(() => settings,
-            _ => throw new Exception("Unexpected save"),
-            () => throw new Exception("Unexpected request"), Now);
+        var result = await AutoUpdateCheckService.CheckIfDueAsync(settings,
+            () => throw new Exception("Unexpected request"), Now, Path.GetTempPath());
         Assert.Null(result);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async System.Threading.Tasks.Task SuccessRecordsTimeAndPreservesConcurrentEdits(bool failed)
+    public async System.Threading.Tasks.Task UpdateCheckPreservesProfileBytesAndRetriesOnlyWhenDue(bool failed)
     {
-        var settings = new AppSettings();
-        bool saved = false;
-        await AutoUpdateCheckService.CheckIfDueAsync(() => settings, _ => saved = true, () =>
+        var folder = Directory.CreateTempSubdirectory();
+        AppSettings.TestFolderOverride = folder.FullName;
+        try
         {
-            settings = new AppSettings { AutoUpdateCheckFrequency = "off", LowBatteryThreshold = 35 };
-            return System.Threading.Tasks.Task.FromResult(new MonitorApp::BluetoothBatteryMonitor.App.Services.Update.UpdateCheckResult(
-                false, "0.4.0", "0.4.0", null, null, null, failed ? "offline" : null));
-        }, Now);
-        Assert.Equal(!failed, saved);
-        Assert.Equal(failed ? (DateTime?)null : Now, settings.AutoUpdateLastCheckUtc);
-        Assert.Equal("off", settings.AutoUpdateCheckFrequency);
-        Assert.Equal(35, settings.LowBatteryThreshold);
+            string profile = Path.Combine(folder.FullName, "settings.json");
+            string state = Path.Combine(folder.FullName, "updates");
+            File.WriteAllText(profile, """{"LowBatteryThreshold":25}""");
+            const string edited = """{ "LowBatteryThreshold": 35, "FutureSetting": [2,1] }""";
+            int requests = 0;
+            System.Threading.Tasks.Task<MonitorApp::BluetoothBatteryMonitor.App.Services.Update.UpdateCheckResult> Check()
+            {
+                requests++;
+                File.WriteAllText(profile, edited);
+                return System.Threading.Tasks.Task.FromResult(new MonitorApp::BluetoothBatteryMonitor.App.Services.Update.UpdateCheckResult(
+                    false, "0.4.0", "0.4.0", null, null, null, failed ? "offline" : null));
+            }
+            await AutoUpdateCheckService.CheckIfDueAsync(AppSettings.Load(), Check, Now, state);
+            Assert.Equal(edited, File.ReadAllText(profile));
+            await AutoUpdateCheckService.CheckIfDueAsync(AppSettings.Load(), Check, Now.AddDays(1), state);
+            Assert.Equal(failed ? 2 : 1, requests);
+            Assert.Equal(edited, File.ReadAllText(profile));
+            Assert.False(File.Exists(profile + ".bak"));
+        }
+        finally
+        {
+            AppSettings.TestFolderOverride = null;
+            folder.Delete(true);
+        }
     }
 }

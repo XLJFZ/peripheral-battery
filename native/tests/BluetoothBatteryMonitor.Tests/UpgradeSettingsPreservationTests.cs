@@ -125,8 +125,8 @@ public sealed class UpgradeSettingsPreservationTests : IDisposable
         => Assert.Throws<ArgumentException>(() => Settings.CreateUpgradeSnapshot(version));
 
     [Theory]
-    [InlineData(true, "/TASKS=autostart")]
-    [InlineData(false, "/TASKS=\"\"")]
+    [InlineData(true, "/MERGETASKS=autostart")]
+    [InlineData(false, "/MERGETASKS=!autostart")]
     public void UpgradeArgumentsPreserveActualStartupState(bool enabled, string expected)
         => Assert.Contains(expected, Installer.BuildArguments(enabled));
 }

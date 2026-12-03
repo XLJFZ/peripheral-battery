@@ -4,6 +4,7 @@ namespace BluetoothBatteryMonitor.App.Models;
 
 public class BluetoothDeviceModel
 {
+    internal BluetoothDeviceModel CopyReading() => (BluetoothDeviceModel)MemberwiseClone();
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = "Bilinmeyen Cihaz";
     /// <summary>User-assigned name override (settings → CustomDeviceNames). Null keeps the raw name.</summary>

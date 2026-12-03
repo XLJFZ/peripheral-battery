@@ -21,9 +21,11 @@ public partial class App : System.Windows.Application
 {
     private const string MutexName = @"Local\PeripheralBattery_AppMutex";
     private const string EventName = @"Local\PeripheralBattery_ShowFlyoutEvent";
+    private const string SettingsEventName = @"Local\PeripheralBattery_ShowSettingsEvent";
 
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _showEventHandle;
+    private EventWaitHandle? _settingsEventHandle;
     private Thread? _eventListenThread;
 
     private BluetoothBatteryEngine? _engine;
@@ -141,7 +143,8 @@ public partial class App : System.Windows.Application
             try
             {
                 NativeMethods.AllowSetForegroundWindow(NativeMethods.ASFW_ANY);
-                using var existingEvent = EventWaitHandle.OpenExisting(EventName);
+                string signal = e.Args.Contains("--settings", StringComparer.OrdinalIgnoreCase) ? SettingsEventName : EventName;
+                using var existingEvent = EventWaitHandle.OpenExisting(signal);
                 existingEvent.Set();
                 Thread.Sleep(100);
             }
@@ -158,6 +161,7 @@ public partial class App : System.Windows.Application
         try
         {
             _showEventHandle = new EventWaitHandle(false, EventResetMode.AutoReset, EventName);
+            _settingsEventHandle = new EventWaitHandle(false, EventResetMode.AutoReset, SettingsEventName);
             _eventListenThread = new Thread(ListenForShowSignals)
             {
                 IsBackground = true
@@ -289,8 +293,8 @@ public partial class App : System.Windows.Application
         try
         {
             var result = await Services.Update.AutoUpdateCheckService.CheckIfDueAsync(
-                AppSettings.Load, settings => settings.Save(),
-                () => new Services.Update.UpdateCheckService().CheckForUpdatesAsync(), DateTime.UtcNow);
+                AppSettings.Load(), () => new Services.Update.UpdateCheckService().CheckForUpdatesAsync(),
+                DateTime.UtcNow, Services.Update.UpdateInstaller.StateFolder);
             if (result?.HasUpdate == true && AppSettings.Load().EnableNotifications &&
                 Services.Update.AutoUpdateCheckService.Normalize(AppSettings.Load().AutoUpdateCheckFrequency)
                     != Services.Update.AutoUpdateCheckService.Off)
@@ -334,14 +338,16 @@ public partial class App : System.Windows.Application
 
     private void ListenForShowSignals()
     {
-        while (_showEventHandle != null)
+        var handles = new WaitHandle[] { _showEventHandle!, _settingsEventHandle! };
+        while (true)
         {
             try
             {
-                _showEventHandle.WaitOne();
+                int signal = WaitHandle.WaitAny(handles);
                 Dispatcher.Invoke(() =>
                 {
-                    _flyoutWindow?.ShowFlyout();
+                    if (signal == 1) MainViewModel.OpenSettingsWindow();
+                    else _flyoutWindow?.ShowFlyout();
                 });
             }
             catch
@@ -361,6 +367,7 @@ public partial class App : System.Windows.Application
         _engine?.Dispose();
         _singleInstanceMutex?.Dispose();
         _showEventHandle?.Dispose();
+        _settingsEventHandle?.Dispose();
 
         base.OnExit(e);
     }

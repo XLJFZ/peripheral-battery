@@ -7,6 +7,37 @@ using Toast = MonitorApp::BluetoothBatteryMonitor.App.Services.Notification.Toas
 public class HidFreshnessTests
 {
     [Fact]
+    public void UnpluggedReceiverBacksOffAndArrivalRestartsFastChecks()
+    {
+        var schedule = new Engine.MouseRecoverySchedule();
+        var offline = new HashSet<string> { "mouse-a" };
+        var reads = new List<long>();
+        for (long now = 0; now <= 122000; now += 2000)
+            if (schedule.ShouldRead(offline, now, false)) reads.Add(now);
+        Assert.Equal(new long[] { 0, 2000, 6000, 14000, 30000, 62000, 122000 }, reads);
+        Assert.True(schedule.ShouldRead(offline, 124000, true));
+        Assert.True(schedule.ShouldRead(offline, 126000, false));
+        Assert.False(schedule.ShouldRead(new(), 128000, false));
+        Assert.True(schedule.ShouldRead(offline, 130000, false));
+    }
+
+    [Fact]
+    public async Task TimedOutReadKeepsLastPublishedBatteryOfOtherMouse()
+    {
+        var other = new Device { Id="other", IsConnected=true, BatteryLevel=78 };
+        var sleeping = new Device { Id="sleeping", IsConnected=false };
+        int reads = 0;
+        using var provider = new MonitorApp::BluetoothBatteryMonitor.App.Services.Bluetooth.PeripheralHidBatteryProvider(
+            ct => ++reads == 1 ? Task.FromResult(new List<Device> { sleeping, other }) :
+                Task.FromException<List<Device>>(new OperationCanceledException(ct)));
+        var published = await provider.GetDevicesAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.GetDevicesAsync());
+        var retained = published.Single(d => d.Id == "other");
+        Assert.True(retained.IsConnected);
+        Assert.Equal(78, retained.BatteryLevel);
+    }
+
+    [Fact]
     public void SourceSwitchUpdatesLabelAndRemovesOldRawValue()
     {
         using var engine = new Engine(new Toast());

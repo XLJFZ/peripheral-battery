@@ -219,7 +219,7 @@ public static class UpdateInstaller
     {
         // The settings UI uses the registry as the source of truth too. The JSON flag can be
         // stale after a manual installation or an external change to Windows startup settings.
-        string tasks = startupEnabled ? "/TASKS=autostart" : "/TASKS=\"\"";
+        string tasks = startupEnabled ? "/MERGETASKS=autostart" : "/MERGETASKS=!autostart";
         // FORCECLOSEAPPLICATIONS makes Setup end this process itself; the AppMutex check
         // would otherwise stop a silent upgrade because we are still running.
         // /LOG keeps a record of the silent run next to update.log for support.

@@ -12,7 +12,7 @@ namespace BluetoothBatteryMonitor.App.Services.Bluetooth;
 public static class NativeRazerBattery
 {
     internal static readonly object IoGate=new();
-    private const string Selector="System.Devices.InterfaceClassGuid:=\"{4D1E55B2-F16F-11CF-88CB-001111000030}\"";
+    internal const string Selector="System.Devices.InterfaceClassGuid:=\"{4D1E55B2-F16F-11CF-88CB-001111000030}\"";
     public static byte[] Request(byte tid, byte command)
     {
         var b=new byte[91]; b[2]=tid;b[6]=2;b[7]=7;b[8]=command;

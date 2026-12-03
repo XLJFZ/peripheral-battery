@@ -23,6 +23,31 @@ public class BluetoothBatteryEngine : IDisposable
     private Timer? _pollingTimer;
     private Timer? _hidRecoveryTimer;
     private int _hidRecoveryRunning;
+    private readonly MouseRecoverySchedule _mouseRecovery = new();
+    private int _hidArrived;
+
+    internal sealed class MouseRecoverySchedule
+    {
+        private HashSet<string> _offline = new(StringComparer.OrdinalIgnoreCase);
+        private long _nextAttempt;
+        private int _delaySeconds = 2;
+
+        internal bool ShouldRead(HashSet<string> offline, long now, bool deviceArrived)
+        {
+            if (deviceArrived || offline.Any(id => !_offline.Contains(id)) || offline.Count == 0)
+            {
+                _delaySeconds = 2;
+                _nextAttempt = now;
+            }
+            _offline = offline;
+            if (offline.Count == 0 || now < _nextAttempt) return false;
+            _nextAttempt = now + _delaySeconds * 1000L;
+            _delaySeconds = Math.Min(60, _delaySeconds * 2);
+            return true;
+        }
+    }
+
+    private void OnHidArrived() => Interlocked.Exchange(ref _hidArrived, 1);
 
     internal static bool NeedsHidRecovery(BluetoothDeviceModel device)
         => device.ProviderSource.StartsWith("Peripheral HID", StringComparison.Ordinal)
@@ -30,16 +55,20 @@ public class BluetoothBatteryEngine : IDisposable
 
     private async Task RecoverSleepingMouseAsync()
     {
-        if (_isDisposed || _isSessionLocked || !CurrentDevices.Any(NeedsHidRecovery)
-            || Interlocked.Exchange(ref _hidRecoveryRunning, 1) != 0) return;
+        if (_isDisposed || _isSessionLocked || Interlocked.Exchange(ref _hidRecoveryRunning, 1) != 0) return;
         try
         {
+            HashSet<string> offline;
+            lock (_deviceLockObj)
+                offline = _devices.Values.Where(NeedsHidRecovery).Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!_mouseRecovery.ShouldRead(offline, Environment.TickCount64, Interlocked.Exchange(ref _hidArrived, 0) != 0)) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var provider = _providers.OfType<PeripheralHidBatteryProvider>().FirstOrDefault();
             if (provider == null) return;
             var devices = await provider.GetDevicesAsync(timeout.Token);
             if (_isDisposed || _isSessionLocked) return;
-            foreach (var device in devices) OnProviderDeviceUpdated(provider, device);
+            foreach (var device in devices.Where(d => offline.Contains(d.Id) && d.IsConnected))
+                OnProviderDeviceUpdated(provider, device);
         }
         catch { /* Retry on the next recovery tick. */ }
         finally { Volatile.Write(ref _hidRecoveryRunning, 0); }
@@ -74,7 +103,9 @@ public class BluetoothBatteryEngine : IDisposable
         _audioManager = audioManager ?? new AudioEndpointManager();
 
         // Register providers
-        _providers.Add(new PeripheralHidBatteryProvider());
+        var hid = new PeripheralHidBatteryProvider();
+        hid.InterfaceArrived += OnHidArrived;
+        _providers.Add(hid);
         _providers.Add(new WindowsGamepadBatteryProvider());
         _providers.Add(new XInputBatteryProvider());
         _providers.Add(new ConnectedBluetoothDeviceProvider());

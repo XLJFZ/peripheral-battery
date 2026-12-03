@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using Windows.Devices.Enumeration;
 using BluetoothBatteryMonitor.App.Models;
 
 namespace BluetoothBatteryMonitor.App.Services.Bluetooth;
@@ -14,6 +15,13 @@ public sealed class PeripheralHidBatteryProvider : IBluetoothBatteryProvider
     private static string BackendPath => Path.Combine(AppContext.BaseDirectory,"backend","UniversalBatteryTray.exe");
     private Dictionary<string,BluetoothDeviceModel> previous = new();
     private readonly SemaphoreSlim readGate = new(1, 1);
+    private readonly Func<CancellationToken, Task<List<BluetoothDeviceModel>>> readNative;
+    private DeviceWatcher? watcher;
+    internal event Action? InterfaceArrived;
+
+    public PeripheralHidBatteryProvider() : this(NativeRazerBattery.ReadAsync) { }
+    internal PeripheralHidBatteryProvider(Func<CancellationToken, Task<List<BluetoothDeviceModel>>> readNative)
+        => this.readNative = readNative;
     public async Task<IReadOnlyList<BluetoothDeviceModel>> GetDevicesAsync(CancellationToken ct=default)
     {
         await readGate.WaitAsync(ct);
@@ -26,7 +34,8 @@ public sealed class PeripheralHidBatteryProvider : IBluetoothBatteryProvider
         var rows=new List<BluetoothDeviceModel>();
         try
         {
-            rows.AddRange(await NativeRazerBattery.ReadAsync(ct));
+            rows.AddRange(await readNative(ct));
+            ct.ThrowIfCancellationRequested();
             if(!File.Exists(BackendPath)) return PreserveNative(rows,"其他品牌 HID 后端缺失");
             var info=new ProcessStartInfo(BackendPath){UseShellExecute=false,CreateNoWindow=true};
             info.ArgumentList.Add("--hid-scan");info.ArgumentList.Add(temp);
@@ -56,30 +65,56 @@ public sealed class PeripheralHidBatteryProvider : IBluetoothBatteryProvider
                 if(added.Type==DeviceType.Gamepad)
                     added.ContainerId=await ControllerIdentity.ContainerAsync(r.GetProperty("key").GetString()![4..],ct);
             }
+            ct.ThrowIfCancellationRequested();
             var ids=rows.Select(r=>r.Id).ToHashSet();
             foreach(var old in previous.Values.Where(p=>!ids.Contains(p.Id)))
-            { old.IsConnected=false;old.BatteryLevel=null;old.IsCharging=false;old.RawBatteryValue=null;old.BatterySampledAt=null;old.LastUpdated=DateTime.Now;rows.Add(old); }
+                rows.Add(OfflineReading(old, old.BatteryReadError));
             previous=rows.ToDictionary(r=>r.Id);
         }
-        catch(Exception ex){return PreserveNative(rows,"HID read failed: "+ex.GetType().Name);}
+        catch(OperationCanceledException){throw;}
+        catch(Exception ex){ct.ThrowIfCancellationRequested();return PreserveNative(rows,"HID read failed: "+ex.GetType().Name);}
         finally{try{File.Delete(temp);}catch{}}
         return rows;
     }
-    private IReadOnlyList<BluetoothDeviceModel> InvalidatePrevious(string reason)
+    private static BluetoothDeviceModel OfflineReading(BluetoothDeviceModel previousReading, string? reason)
     {
-        foreach(var old in previous.Values)
-        {
-            old.IsConnected=false;old.BatteryLevel=null;old.IsCharging=false;
-            old.RawBatteryValue=null;old.BatterySampledAt=null;
-            old.BatteryReadError=reason;old.LastUpdated=DateTime.Now;
-        }
-        return previous.Values.ToList();
+        var row = previousReading.CopyReading();
+        row.IsConnected=false;row.BatteryLevel=null;row.IsCharging=false;
+        row.RawBatteryValue=null;row.BatterySampledAt=null;
+        row.BatteryReadError=reason;row.LastUpdated=DateTime.Now;
+        return row;
     }
     private IReadOnlyList<BluetoothDeviceModel> PreserveNative(List<BluetoothDeviceModel> rows,string reason)
     {
         var ids=rows.Select(x=>x.Id).ToHashSet();
-        rows.AddRange(InvalidatePrevious(reason).Where(x=>!ids.Contains(x.Id)));
+        rows.AddRange(previous.Values.Where(x=>!ids.Contains(x.Id)).Select(x=>OfflineReading(x,reason)));
         previous=rows.ToDictionary(x=>x.Id);return rows;
     }
-    public void StartMonitoring(){} public void StopMonitoring(){} public void Dispose(){}
+    public void StartMonitoring()
+    {
+        if (watcher != null) return;
+        try
+        {
+            watcher = DeviceInformation.CreateWatcher(NativeRazerBattery.Selector);
+            watcher.Added += OnInterfaceAdded;
+            watcher.Start();
+        }
+        catch { StopMonitoring(); }
+    }
+
+    private void OnInterfaceAdded(DeviceWatcher sender, DeviceInformation device)
+    {
+        if (sender.Status == DeviceWatcherStatus.EnumerationCompleted) InterfaceArrived?.Invoke();
+    }
+
+    public void StopMonitoring()
+    {
+        var current = watcher;
+        watcher = null;
+        if (current == null) return;
+        current.Added -= OnInterfaceAdded;
+        if (current.Status is DeviceWatcherStatus.Started or DeviceWatcherStatus.EnumerationCompleted)
+            current.Stop();
+    }
+    public void Dispose() => StopMonitoring();
 }
