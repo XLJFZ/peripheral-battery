@@ -22,7 +22,7 @@ public sealed class GamePollingService : IDisposable
     private int stableCount;
     private bool faulted,disposed;
     private int restoreRetries;
-    private static string Journal=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"PeripheralBatteryNative","polling-recovery.json");
+    private static string Journal=>Path.Combine(AppSettings.SettingsFolder,"polling-recovery.json");
     public void Start()=>timer ??= new Timer(async _=>await Tick(),null,2000,2000);
     public static async Task VerifyAsync(string output)
     {

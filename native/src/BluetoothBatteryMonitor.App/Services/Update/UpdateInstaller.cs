@@ -107,19 +107,13 @@ public static class UpdateInstaller
     }
 
     /// <summary>Our own state folder (%LOCALAPPDATA%\PeripheralBattery) — logs and the pending marker.</summary>
-    public static string StateFolder => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "PeripheralBattery");
+    public static string StateFolder => Models.ProfilePaths.Local;
 
     public static string UpdateFolder => Path.Combine(StateFolder, "updates");
 
-    public static string InstallLogPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "PeripheralBattery", "install.log");
+    public static string InstallLogPath => Path.Combine(StateFolder, "install.log");
 
-    public static string LogPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "PeripheralBattery", "update.log");
+    public static string LogPath => Path.Combine(StateFolder, "update.log");
 
     public static async Task<UpdateInstallResult> DownloadAndLaunchAsync(
         UpdateCheckResult update,

@@ -150,14 +150,10 @@ public class AppSettings
         Save();
     }
 
-    private static readonly string DefaultSettingsFolder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "PeripheralBatteryNative");
-
     /// <summary>Test-only redirect so tests never touch the real %APPDATA% profile.</summary>
     internal static string? TestFolderOverride;
 
-    private static string SettingsFolder => TestFolderOverride ?? DefaultSettingsFolder;
+    internal static string SettingsFolder => TestFolderOverride ?? ProfilePaths.Roaming;
 
     private static string SettingsFilePath => Path.Combine(SettingsFolder, "settings.json");
 
